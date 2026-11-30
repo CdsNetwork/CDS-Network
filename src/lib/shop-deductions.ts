@@ -4,8 +4,9 @@
  * 20261119050000_shipping_deduction_egr.sql): $15 per part shipped (every DPF, DOC, SCR and
  * EGR cooler component) on shipped orders, never on pickup orders or for the in-house shop.
  * An order with no components counts the filters sold on it instead (reconditioned, new and
- * GESi filters; also on supplier direct orders) while its shop bill is not in QuickBooks
- * (20261119140000_shipping_deduction_sold_filters.sql).
+ * GESi filters; also on supplier direct orders), except when its shop bill in QuickBooks was
+ * created before that rule went live (20261119140000_shipping_deduction_sold_filters.sql,
+ * 20261130000000_sold_filter_credit_kept_on_bill.sql).
  * The amount per part is private.shop_shipping_deduction_per_filter() there. This file only
  * reads, labels and adds them up; it never decides them.
  *

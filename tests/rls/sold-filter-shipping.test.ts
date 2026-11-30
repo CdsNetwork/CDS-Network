@@ -14,7 +14,9 @@
  *     are charged on the "Shipping & Handling Fee (G)" item, $28 each, $150 each when the order
  *     has an overnight label; First Student is not charged, CDS's override wins;
  *   * an order with components keeps today's count (components only);
- *   * an order whose shop bill (or customer invoice) is already in QuickBooks keeps what it had.
+ *   * an order whose shop bill (or customer invoice) is already in QuickBooks keeps what it had:
+ *     a shop bill created before the sold filter credit went live keeps no credit, a bill
+ *     created with it keeps it (20261130000000_sold_filter_credit_kept_on_bill.sql).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, createLogin, deleteLogins, must, runId, type Login } from "./helpers";
@@ -196,6 +198,45 @@ describe("a shipped order that sells a filter and records no components", () => 
     await must(admin.from("qbo_shop_bills").insert({ work_order_id: wo, status: "created", qb_bill_id: `SFB${runId}${unit}` }));
     expect(await deduction(wo)).toBeNull();
     expect(await deduction(wo, shop)).toBeNull();
+  });
+
+  it("keeps a bill created before the rule went live without the credit", async () => {
+    const wo = await newWo();
+    await addLine(wo, f.recon);
+    await must(
+      admin.from("qbo_shop_bills").insert({
+        work_order_id: wo,
+        status: "created",
+        qb_bill_id: `SFP${runId}${unit}`,
+        bill_created_at: "2026-11-18T20:00:00Z",
+      }),
+    );
+    expect(await deduction(wo)).toBeNull();
+    expect(await deduction(wo, shop)).toBeNull();
+  });
+
+  // Client bug (Sarah, CDS, 2026-11-30): WO 102412, QuickBooks bill 10475 was created for the
+  // shop total minus the $15 credit; afterwards the credit disappeared from the order and the
+  // bill panel asked CDS to change the bill in QuickBooks.
+  it("keeps the credit on a bill that was created with it", async () => {
+    const wo = await newWo();
+    await addLine(wo, f.recon);
+    expect(await deduction(wo)).toEqual({ filters: 1, amount: -15 });
+    await must(admin.from("work_orders").update({ status: "completed", completed_at: new Date().toISOString(), affiliate_invoice_ref: "INV-1" }).eq("id", wo));
+    await must(cds.client.rpc("cds_approve_shop_bill", { p_work_order: wo }));
+    const claim = (await must(admin.rpc("qbo_claim_shop_bill", { p_work_order: wo }))) as { claim_id: string };
+    await must(
+      admin.rpc("qbo_finish_shop_bill", {
+        p_work_order: wo,
+        p_claim: claim.claim_id,
+        p_outcome: "created",
+        p_bill_id: `SFC${runId}${unit}`,
+        p_bill_number: `SFN${runId}${unit}`,
+        p_total: 485,
+      }),
+    );
+    expect(await deduction(wo)).toEqual({ filters: 1, amount: -15 });
+    expect(await deduction(wo, shop)).toEqual({ filters: 1, amount: -15 });
   });
 
   it("is not changed once the customer invoice is in QuickBooks", async () => {
