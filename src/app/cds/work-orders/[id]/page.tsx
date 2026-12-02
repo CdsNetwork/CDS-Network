@@ -62,6 +62,7 @@ import {
 } from "@/lib/format";
 import { pickupEtaLabel } from "@/lib/pickup";
 import { htmlToText } from "@/lib/intake/email";
+import { EVENT_SELECT, historyActor } from "@/lib/history";
 import { internalNotesHistory, NOTE_MAX_LENGTH, ORDER_CREATED_NOTE_ID, type NoteView } from "@/lib/notes";
 import { NotesList } from "@/components/WorkOrderNotes";
 import { AttachmentForm } from "@/components/shop/AttachmentForm";
@@ -319,7 +320,14 @@ async function loadLocationCounts(supabase: Supabase): Promise<Map<string, numbe
   return counts;
 }
 
-type WoEvent = { id: number; at: string; message: string; shop_visible: boolean; to_status: WoStatus | null };
+type WoEvent = {
+  id: number;
+  at: string;
+  message: string;
+  shop_visible: boolean;
+  to_status: WoStatus | null;
+  actor: { full_name: string | null } | { full_name: string | null }[] | null;
+};
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -663,7 +671,7 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
         )
         .eq("work_order_id", id)
         .order("created_at"),
-      supabase.from("work_order_events").select("id, at, message, shop_visible, to_status").eq("work_order_id", id).order("at"),
+      supabase.from("work_order_events").select(EVENT_SELECT).eq("work_order_id", id).order("at"),
       supabase
         .from("affiliates")
         .select("id, display_name, kind, city, region, can_egr, can_oil_soaked, is_in_house")
@@ -2171,6 +2179,7 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
                       {e.message}
                       {e.to_status && <span className="small"> ({STATUS_LABEL[e.to_status]})</span>}
                     </span>
+                    <span className="small nowrap">{historyActor(e.actor)}</span>
                     {e.shop_visible && <span className="tag blue">shop sees this</span>}
                   </div>
                 ))}
