@@ -23,11 +23,13 @@ import {
  * Each shop still gets its own bill (./bill, unchanged). Pure: no database, no network.
  *
  * The invoice is the one ./invoice builds for each work order, joined:
- *   * the header (customer, ship-to, Division, Class, PO, unit) is the first work order's: the
+ *   * the header (customer, ship-to, Division, Class, PO) is the first work order's: the
  *     one with the lowest WO number, which also owns the invoice claim
  *     (20261119080000_combined_invoice.sql). The customer, location and PO must be the same on
- *     both, and the unit too when both have one; the Class is the first work order's shop,
- *     since CDS's company has one Class per invoice;
+ *     both; the Class is the first work order's shop, since CDS's company has one Class per
+ *     invoice;
+ *   * the unit (Fleet Number and the invoice message) is the units of both, first work order's
+ *     first (Sarah, CDS, 2026-12-02: one order is often for more than one unit);
  *   * the lines are the first work order's (billable, then measurements), then the other's,
  *     each taxed by its own work order's tax settings;
  *   * the internal note names both WO numbers ("Portal WO-104101 + WO-104102 | PO ...");
@@ -115,10 +117,23 @@ export function byWoNumber<T extends { workOrder: { woNumber: number } }>(parts:
   return parts[0].workOrder.woNumber <= parts[1].workOrder.woNumber ? [parts[0], parts[1]] : [parts[1], parts[0]];
 }
 
-/** The unit for the Fleet Number and the invoice message: the first work order's, else the other's. */
+/**
+ * The unit for the Fleet Number and the invoice message: the units of both work orders, the
+ * first work order's first, comma separated. A work order's unit may already list several
+ * ("582836, 569196"); a unit on both (in any case) is named once, as the first one wrote it.
+ */
 export function combinedUnit(parts: [InvoicePart, InvoicePart]): string | null {
-  const [a, b] = byWoNumber(parts);
-  return a.workOrder.unitNumber?.trim() || b.workOrder.unitNumber?.trim() || null;
+  const seen = new Set<string>();
+  const units: string[] = [];
+  for (const p of byWoNumber(parts)) {
+    for (const u of (p.workOrder.unitNumber ?? "").split(",").map((x) => x.trim())) {
+      if (u && !seen.has(u.toUpperCase())) {
+        seen.add(u.toUpperCase());
+        units.push(u);
+      }
+    }
+  }
+  return units.length ? units.join(", ") : null;
 }
 
 /** Why the two work orders cannot share one invoice header. */
@@ -137,11 +152,6 @@ function mismatches(a: InvoicePart, b: InvoicePart): string[] {
   if (!samePo(a.workOrder.poNumber, b.workOrder.poNumber)) {
     const po = (w: InvoiceWorkOrder) => (w.poNumber?.trim() ? `PO ${w.poNumber.trim()}` : "no PO");
     out.push(`${la} has ${po(a.workOrder)} and ${lb} has ${po(b.workOrder)}. One invoice has one PO: correct the PO or remove the link.`);
-  }
-  const ua = a.workOrder.unitNumber?.trim();
-  const ub = b.workOrder.unitNumber?.trim();
-  if (ua && ub && ua.toUpperCase() !== ub.toUpperCase()) {
-    out.push(`${la} is for unit ${ua} and ${lb} for unit ${ub}. One invoice has one Fleet Number: correct the unit or remove the link.`);
   }
   return out;
 }

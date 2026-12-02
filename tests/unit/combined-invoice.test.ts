@@ -4,8 +4,9 @@
  *
  * The pure part (@/lib/qbo/invoice-combined): which work orders the invoice covers, the
  * header from the first work order (lowest WO number), the lines of both, both WO numbers in
- * the internal note, and the refusals (other customer, PO, location or unit; a work order
- * that is cancelled, invoiced or has its own invoice; more than two linked work orders).
+ * the internal note, the units of both (Sarah, CDS, 2026-12-02: orders are often for more
+ * than one unit), and the refusals (other customer, PO or location; a work order that is
+ * cancelled, invoiced or has its own invoice; more than two linked work orders).
  */
 import { describe, expect, it } from "vitest";
 import type {
@@ -17,9 +18,11 @@ import type {
   ItemMappings,
   MeasurementMappings,
 } from "@/lib/qbo/invoice";
+import { fillCustomFields } from "@/lib/qbo/custom-fields";
 import {
   buildCombinedInvoicePayload,
   combinedPrivateNote,
+  combinedUnit,
   combinedTaxView,
   invoiceGroup,
   linkedReadiness,
@@ -215,6 +218,62 @@ describe("buildCombinedInvoicePayload: one invoice with the lines of both work o
   });
 });
 
+describe("several units: the units of both work orders (Sarah, CDS, 2026-12-02)", () => {
+  const withUnits = (ua: string | null, ub: string | null): [InvoicePart, InvoicePart] => {
+    const a = local();
+    a.workOrder = { ...a.workOrder, unitNumber: ua };
+    const b = second();
+    b.workOrder = { ...b.workOrder, unitNumber: ub };
+    return [a, b];
+  };
+
+  it("combines WO 102469 (unit 584332) and WO 102525 (units 582836, 569196), multi-unit, with all three units", () => {
+    const a = local();
+    a.workOrder = { ...a.workOrder, woNumber: 102469, unitNumber: "584332" };
+    const b = second();
+    b.workOrder = { ...b.workOrder, woNumber: 102525, unitNumber: "582836, 569196" };
+    for (const parts of [[a, b], [b, a]] as [InvoicePart, InvoicePart][]) {
+      const r = ok(buildCombinedInvoicePayload(parts));
+      expect(r.unitNumber).toBe("584332, 582836, 569196");
+      expect(r.payload.CustomerMemo).toEqual({ value: "PO 0899253330 | Unit 584332, 582836, 569196" });
+      // The Fleet Number custom field gets the units of both (enhanced field: no 31-character limit).
+      const filled = fillCustomFields([{ id: "2800000000000120140", name: "Fleet Number", classic: false }], [
+        { name: "Fleet Number", value: r.unitNumber },
+      ]);
+      expect(filled.fields).toEqual([
+        { DefinitionId: "2800000000000120140", Name: "Fleet Number", Type: "StringType", StringValue: "584332, 582836, 569196" },
+      ]);
+      expect(filled.clipped).toEqual([]);
+    }
+  });
+
+  it("joins the units in WO number order, each once whatever the case, splitting each order's list on commas", () => {
+    expect(combinedUnit(withUnits("584332", "582836, 569196"))).toBe("584332, 582836, 569196");
+    expect(combinedUnit(withUnits("582836, 569196", "584332"))).toBe("582836, 569196, 584332");
+    expect(combinedUnit(withUnits("A1", "a1"))).toBe("A1");
+    expect(combinedUnit(withUnits("T-77, T-78", " t-78 ,T-79,"))).toBe("T-77, T-78, T-79");
+    // Whichever page the invoice is created from: the first work order's units come first.
+    const [a, b] = withUnits("T-77", "T-78");
+    expect(combinedUnit([b, a])).toBe("T-77, T-78");
+  });
+
+  it("is the other work order's units when one has none, and none when neither has", () => {
+    expect(combinedUnit(withUnits(null, "T-78"))).toBe("T-78");
+    expect(combinedUnit(withUnits(" ", "T-78"))).toBe("T-78");
+    expect(combinedUnit(withUnits("T-77", null))).toBe("T-77");
+    expect(combinedUnit(withUnits(null, " "))).toBeNull();
+    expect(combinedUnit(withUnits(null, null))).toBeNull();
+  });
+
+  it("is not refused for two different units, and the same unit in other case is one unit", () => {
+    const r = ok(buildCombinedInvoicePayload(withUnits("T-77", "T-78")));
+    expect(r.unitNumber).toBe("T-77, T-78");
+    expect(r.payload.CustomerMemo).toEqual({ value: "PO 0899253330 | Unit T-77, T-78" });
+    expect(r.warnings.some((w) => /unit|fleet/i.test(w))).toBe(false);
+    expect(ok(buildCombinedInvoicePayload(withUnits("t-77", "T-77"))).unitNumber).toBe("t-77");
+  });
+});
+
 describe("refusals", () => {
   it("another customer", () => {
     const b = second();
@@ -251,14 +310,6 @@ describe("refusals", () => {
     b.location = { ...location, label: "RYD-2 Ryder Fort Worth" };
     expect(problems(buildCombinedInvoicePayload([local(), b]))).toContain(
       "WO-104101 is for location RYD-1 Ryder Dallas and WO-104102 for RYD-2 Ryder Fort Worth. One invoice has one ship-to address: correct the location or remove the link.",
-    );
-  });
-
-  it("two different units", () => {
-    const b = second();
-    b.workOrder = { ...b.workOrder, unitNumber: "T-78" };
-    expect(problems(buildCombinedInvoicePayload([local(), b]))).toContain(
-      "WO-104101 is for unit T-77 and WO-104102 for unit T-78. One invoice has one Fleet Number: correct the unit or remove the link.",
     );
   });
 
