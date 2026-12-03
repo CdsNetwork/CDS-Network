@@ -8,8 +8,10 @@ import { requireCds } from "@/lib/auth";
 import { CATEGORY_LABEL, money } from "@/lib/format";
 import { catalogSyncStatus, type CatalogSyncRunRow } from "@/lib/qbo/catalog-sync";
 import { qboStatus } from "@/lib/qbo/status";
+import { shopOwnRatesByItem, shopOwnRateTag, type ShopOwnRateRow } from "@/lib/shop-own-rates";
+import { fetchAllSettled } from "@/lib/supabase/fetch-all";
 import { createClient } from "@/lib/supabase/server";
-import { saveCatalogItem, setCustomerShopRate, setInHouseCost, syncCatalogNow } from "./actions";
+import { saveCatalogItem, setCustomerShopRate, setInHouseCost, setShopOwnRate, syncCatalogNow } from "./actions";
 
 type Item = {
   id: string;
@@ -24,6 +26,7 @@ type Item = {
 type PriceRow = { catalog_item_id: string; amount: string | null; effective_from: string };
 type CustomerRateRow = PriceRow & { customer_id: string };
 type Customer = { id: string; code: string; name: string };
+type Shop = { id: string; display_name: string; active: boolean; is_in_house: boolean };
 type SyncRunRow = Omit<CatalogSyncRunRow, "details"> & { created_list: { sku: string; qbo_item_id: string }[] | null };
 
 const TAX_CLASS_LABEL: Record<string, string> = { parts: "Parts", labor: "Labor", shipping: "Shipping", exempt: "Exempt" };
@@ -51,6 +54,8 @@ export default async function CatalogPage({ searchParams }: PageProps<"/cds/cata
     { data: costData },
     { data: syncRunData },
     qbo,
+    { data: shopRateData },
+    { data: shopData },
   ] = await Promise.all([
     supabase.from("catalog_items").select("id, sku, category, name, oe_cross, tax_class, shop_selectable, active").order("sku"),
     supabase
@@ -98,6 +103,21 @@ export default async function CatalogPage({ searchParams }: PageProps<"/cds/cata
       .order("finished_at", { ascending: false })
       .limit(20),
     qboStatus(supabase),
+    // Each shop's own rate (any customer). It wins over the default on that shop's orders.
+    fetchAllSettled<ShopOwnRateRow>((from, to) =>
+      supabase
+        .from("shop_rates")
+        .select("catalog_item_id, affiliate_id, amount, effective_from")
+        .not("affiliate_id", "is", null)
+        .is("customer_id", null)
+        .eq("market", "US")
+        .lte("effective_from", day)
+        .or(current)
+        .order("effective_from", { ascending: true })
+        .order("id")
+        .range(from, to),
+    ),
+    supabase.from("affiliates").select("id, display_name, active, is_in_house").order("display_name"),
   ]);
   const sync = catalogSyncStatus(
     ((syncRunData ?? []) as SyncRunRow[]).map(({ created_list, ...r }) => ({ ...r, details: { created: created_list ?? [] } })),
@@ -116,6 +136,15 @@ export default async function CatalogPage({ searchParams }: PageProps<"/cds/cata
     byCustomer.set(r.customer_id, r);
     customerRates.set(r.catalog_item_id, byCustomer);
   }
+
+  const shops = (shopData ?? []) as Shop[];
+  const shopName = new Map(shops.map((s) => [s.id, s.display_name]));
+  // Per item, the latest row in effect per shop (not the in-house shop: that is the CDS cost).
+  const shopOwnRates = shopOwnRatesByItem(shopRateData ?? [], inHouseId);
+  const shopRatesOf = (id: string) =>
+    [...(shopOwnRates.get(id)?.values() ?? [])]
+      .map((r) => ({ ...r, shopName: shopName.get(r.affiliate_id) ?? "Unknown shop" }))
+      .sort((a, b) => a.shopName.localeCompare(b.shopName));
 
   const isBelow = (id: string) => belowShopRate(rates.get(id)?.amount, sells.get(id)?.amount);
   const belowCount = items.filter((i) => isBelow(i.id)).length;
@@ -190,6 +219,11 @@ export default async function CatalogPage({ searchParams }: PageProps<"/cds/cata
             rows={[...(customerRates.get(editing.id)?.values() ?? [])]}
             customers={customers}
             customerName={customerName}
+          />
+          <ShopOwnRates
+            item={editing}
+            rows={shopRatesOf(editing.id)}
+            shops={shops.filter((s) => s.active && !s.is_in_house)}
           />
           {inHouseId && <InHouseCost item={editing} cost={costs.get(editing.id) ?? null} />}
         </div>
@@ -282,6 +316,13 @@ export default async function CatalogPage({ searchParams }: PageProps<"/cds/cata
                         + {customerRates.get(i.id)!.size} customer {customerRates.get(i.id)!.size === 1 ? "rate" : "rates"}
                       </div>
                     )}
+                    {shopOwnRates.has(i.id) && (
+                      <div>
+                        <span className="tag" title="This shop's own rate applies on its work orders instead of the default. Edit the item to change it.">
+                          {shopOwnRateTag(shopRatesOf(i.id))}
+                        </span>
+                      </div>
+                    )}
                     {costs.get(i.id)?.amount != null && (
                       <div className="small" title="What CDS itself pays, used on CDS in-house orders">
                         CDS cost {money(costs.get(i.id)!.amount)}
@@ -319,7 +360,8 @@ export default async function CatalogPage({ searchParams }: PageProps<"/cds/cata
       <p className="small">
         Shop Rate is the default amount CDS pays a shop (for parts the network figure, for services the affiliate figure).
         A rate for one customer (Edit the item) applies on that customer&apos;s work orders instead. CDS cost is what CDS
-        itself pays, used only on CDS in-house orders (never a shop rate). Per-shop rates are not shown here.
+        itself pays, used only on CDS in-house orders (never a shop rate). A shop&apos;s own rate (shown on the item)
+        applies on that shop&apos;s work orders instead of the default.
       </p>
     </>
   );
@@ -485,6 +527,115 @@ function CustomerShopRates({
               step="0.01"
               required
               placeholder="What CDS pays the shop"
+            />
+          </div>
+        </div>
+      </ActionForm>
+    </div>
+  );
+}
+
+/** A shop's own Shop Rate of the item (any customer): listed per shop, changed or removed per row. */
+function ShopOwnRates({
+  item,
+  rows,
+  shops,
+}: {
+  item: Item;
+  rows: (ShopOwnRateRow & { shopName: string })[];
+  shops: Shop[];
+}) {
+  return (
+    <div style={{ marginTop: 18 }}>
+      <h3>Shop&apos;s own rates</h3>
+      <p className="small" style={{ marginTop: 0 }}>
+        A shop&apos;s own rate for {item.sku} applies on that shop&apos;s work orders instead of the rate for all shops (a
+        customer rate still wins). Changes apply from today to new lines; existing work orders keep their rates.
+      </p>
+      {rows.length > 0 && (
+        <div className="tablewrap" style={{ boxShadow: "none" }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Shop</th>
+                <th className="num">Shop Rate</th>
+                <th>Since</th>
+                <th>Change</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.affiliate_id}>
+                  <td>
+                    <b>{r.shopName}</b>
+                  </td>
+                  <td className="num">
+                    <span className="money">{money(r.amount)}</span>
+                  </td>
+                  <td className="small">{r.effective_from}</td>
+                  <td>
+                    <ActionForm
+                      key={`${r.affiliate_id}-${r.amount}`}
+                      action={setShopOwnRate.bind(null, item.id, r.affiliate_id)}
+                      submitLabel="Save"
+                      submitClassName="btn btn-secondary btn-small"
+                      inline
+                    >
+                      <input
+                        className="input"
+                        name="amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        required
+                        defaultValue={r.amount ?? ""}
+                        aria-label={`New rate for ${r.shopName}`}
+                        style={{ maxWidth: 120 }}
+                      />
+                    </ActionForm>
+                  </td>
+                  <td>
+                    <ActionForm
+                      action={setShopOwnRate.bind(null, item.id, r.affiliate_id)}
+                      confirmText={`Remove the ${r.shopName} rate for ${item.sku}? That shop's new lines then use the rate for all shops.`}
+                    >
+                      <button className="btn btn-danger btn-small" type="submit" name="intent" value="clear">
+                        Remove
+                      </button>
+                    </ActionForm>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {rows.length === 0 && <p className="small">No shop has its own rate for this item.</p>}
+      <ActionForm key={`${item.id}-shops-${rows.length}`} action={setShopOwnRate.bind(null, item.id, null)} submitLabel="Save shop rate" resetOnSuccess>
+        <div className="grid3" style={{ alignItems: "end" }}>
+          <div className="field">
+            <label htmlFor={`shop-rate-shop-${item.id}`}>Shop</label>
+            <select id={`shop-rate-shop-${item.id}`} name="shop" defaultValue="" required>
+              <option value="">Choose a shop</option>
+              {shops.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.display_name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor={`shop-rate-amount-${item.id}`}>Shop Rate (USD)</label>
+            <input
+              className="input"
+              id={`shop-rate-amount-${item.id}`}
+              name="amount"
+              type="number"
+              min="0"
+              step="0.01"
+              required
+              placeholder="What CDS pays this shop"
             />
           </div>
         </div>

@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import type { ActionState } from "@/components/cds-admin/ActionForm";
-import { checkbox, dbMessage, optionalAmount, optionalText, text } from "@/components/cds-admin/server-utils";
+import { checkbox, dbMessage, optionalAmount, optionalText, text, today } from "@/components/cds-admin/server-utils";
 import { requireCds } from "@/lib/auth";
 import { CATEGORY_LABEL } from "@/lib/format";
 import { syncCatalogFromQuickBooks } from "@/lib/qbo/catalog-sync-server";
+import { planRateChange } from "@/lib/shop-own-rates";
 import { createClient } from "@/lib/supabase/server";
 
 const TAX_CLASSES = ["parts", "labor", "shipping", "exempt"];
@@ -92,6 +93,71 @@ export async function setCustomerShopRate(
   revalidatePath("/cds/catalog");
   revalidatePath("/cds/pricing");
   return { ok: true, message: clear ? "Customer rate removed." : "Rate saved." };
+}
+
+/**
+ * Sets or removes one shop's own Shop Rate of an item (any customer), from today. A shop's
+ * own rate wins over the default and is what that shop's new lines get. Same history rule
+ * as setCustomerShopRate (cds_set_price), written as direct rows under the CDS RLS policy;
+ * existing work order lines keep their rate. The in-house shop is refused: its rate is the
+ * CDS cost (setInHouseCost). `shopId` is bound for a listed row; the add form sends `shop`.
+ */
+export async function setShopOwnRate(
+  itemId: string,
+  shopId: string | null,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  await requireCds();
+  const clear = text(formData, "intent") === "clear";
+  const shop = shopId ?? optionalText(formData, "shop");
+  const amount = clear ? null : optionalAmount(formData, "amount");
+  if (Number.isNaN(amount)) return { error: "Enter a rate of zero or more." };
+  if (!clear && amount === null) return { error: "Enter a rate." };
+  if (!shop) return { error: "Choose a shop." };
+
+  const supabase = await createClient();
+  const { data: shopRow } = await supabase.from("affiliates").select("id, is_in_house").eq("id", shop).maybeSingle();
+  if (!shopRow) return { error: "Choose a shop." };
+  if ((shopRow as { is_in_house: boolean }).is_in_house) return { error: "For CDS Inc (in-house), set the CDS cost below." };
+
+  const day = today();
+  const { data: current, error: readError } = await supabase
+    .from("shop_rates")
+    .select("id, amount, effective_from")
+    .eq("catalog_item_id", itemId)
+    .eq("affiliate_id", shop)
+    .is("customer_id", null)
+    .eq("market", "US")
+    .not("amount", "is", null)
+    .lte("effective_from", day)
+    .or(`effective_to.is.null,effective_to.gt.${day}`)
+    .order("effective_from", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (readError) return { error: dbMessage(readError, "Could not save the rate.") };
+
+  for (const step of planRateChange(current as { id: string; amount: string | null; effective_from: string } | null, amount, day)) {
+    const rates = supabase.from("shop_rates");
+    const { error } =
+      step.op === "insert"
+        ? await rates.insert({
+            catalog_item_id: itemId,
+            market: "US",
+            affiliate_id: shop,
+            customer_id: null,
+            amount: step.amount,
+            effective_from: day,
+          })
+        : step.op === "end"
+          ? await rates.update({ effective_to: day }).eq("id", step.id)
+          : step.op === "update"
+            ? await rates.update({ amount: step.amount }).eq("id", step.id)
+            : await rates.delete().eq("id", step.id);
+    if (error) return { error: dbMessage(error, "Could not save the rate.") };
+  }
+  revalidatePath("/cds/catalog");
+  return { ok: true, message: clear ? "Shop rate removed. That shop now uses the rate for all shops." : "Shop rate saved." };
 }
 
 /**
