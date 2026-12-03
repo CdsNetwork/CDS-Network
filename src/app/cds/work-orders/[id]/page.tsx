@@ -6,6 +6,7 @@ import { ActionForm } from "@/components/cds-wo/ActionForm";
 import { ActionMessageGroup } from "@/components/cds-wo/ActionMessageGroup";
 import { FormSearchSelect } from "@/components/cds-wo/FormSearchSelect";
 import { MarkSeen } from "@/components/cds-wo/MarkSeen";
+import { WorkOrderPresence } from "@/components/cds-wo/WorkOrderPresence";
 import { ShopEmailHistory } from "@/components/cds-wo/ShopEmailHistory";
 import { ListInternalStatusSelect } from "@/components/cds-wo/ListRowEdits";
 import { addShipmentHelp, defaultShipmentDirection, noShipmentsNotice } from "@/components/cds-wo/add-shipment";
@@ -63,6 +64,7 @@ import {
 import { pickupEtaLabel } from "@/lib/pickup";
 import { htmlToText } from "@/lib/intake/email";
 import { EVENT_SELECT, historyActor } from "@/lib/history";
+import { changeBaseline } from "@/lib/wo-presence";
 import { internalNotesHistory, NOTE_MAX_LENGTH, ORDER_CREATED_NOTE_ID, type NoteView } from "@/lib/notes";
 import { NotesList } from "@/components/WorkOrderNotes";
 import { AttachmentForm } from "@/components/shop/AttachmentForm";
@@ -160,6 +162,7 @@ type WorkOrder = {
   completed_at: string | null;
   delivered_at: string | null;
   created_at: string;
+  updated_at: string;
   customers: MaybeOne<{ name: string; code: string }>;
   affiliates: MaybeOne<{ display_name: string; is_in_house: boolean }>;
   customer_locations: MaybeOne<{ code: string; name: string; default_affiliate_id: string | null; dock_note: string | null }>;
@@ -792,6 +795,8 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
     ? await Promise.all([activeLabels(supabase, { workOrderId: id }, true), canShip ? defaultPackage(supabase) : null])
     : [new Map<string, LabelView>(), null];
   const events = (eventRes.data ?? []) as WoEvent[];
+  // What this render shows, to warn when someone else saves the order later (@/lib/wo-presence).
+  const changeMarker = changeBaseline(wo.updated_at, events);
   const shops = (shopsRes.data ?? []) as ShopRow[];
   const catalog = (catalogRes.data ?? []) as {
     id: string;
@@ -1052,6 +1057,14 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
           {inReview && <span className="status pending_review">NOT SENT TO AFFILIATE</span>}
         </div>
       </div>
+
+      <WorkOrderPresence
+        workOrderId={id}
+        selfId={profile.id}
+        selfName={profile.full_name}
+        baselineUpdatedAt={changeMarker.updatedAt}
+        baselineEventAt={changeMarker.eventAt}
+      />
 
       {internalLoadError && (
         <div className="notice danger" role="alert" style={{ marginTop: 12 }}>
