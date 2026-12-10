@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/components/cds-wo/ActionForm";
 import {
+  canEditLineDescription,
   canEditRequestTypeOnly,
   canEditUnitOrLocationOnly,
   FULFILLMENT_AFTER_DISPATCH,
@@ -20,7 +21,7 @@ import { money, woLabel } from "@/lib/format";
 import { requireCds } from "@/lib/auth";
 import { recordSync } from "@/lib/integration-sync";
 import { noteBody } from "@/lib/notes";
-import { customerPriceInput, passThroughInput, pricedLineInput, shopRateInput } from "@/lib/pass-through";
+import { customerPriceInput, lineDescriptionInput, passThroughInput, pricedLineInput, shopRateInput } from "@/lib/pass-through";
 import { emailCdsAfter } from "@/lib/portal-email-send";
 import { emailShopAfter } from "@/lib/shop-email-send";
 import { INTERNAL_STATUS_LABEL, parseInternalStatus } from "@/lib/internal-status";
@@ -1169,6 +1170,35 @@ export async function setLineShopRate(woId: string, lineId: string, _prev: Actio
   const { error } = await supabase.rpc("cds_set_line_shop_rate", { p_line: lineId, p_amount: input.amount });
   if (error) return { error: error.message };
   return done(woId, "Shop rate saved.");
+}
+
+/** The description of a labor line, printed on the invoice line (empty clears it). */
+export async function setLineDescription(woId: string, lineId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
+  await requireCds();
+  if (!isUuid(woId) || !isUuid(lineId)) return { error: "Line not found." };
+  const input = lineDescriptionInput(text(formData.get("description")));
+  if (!input.ok) return { error: input.error };
+  const supabase = await createClient();
+  const order = await orderState(supabase, woId);
+  if (!order) return { error: "Work order not found." };
+  const { data: line } = await supabase
+    .from("work_order_lines")
+    .select("id, catalog_items(category)")
+    .eq("id", lineId)
+    .eq("work_order_id", woId)
+    .maybeSingle();
+  if (!line) return { error: "Line not found." };
+  const item = Array.isArray(line.catalog_items) ? line.catalog_items[0] : line.catalog_items;
+  if (!canEditLineDescription((item as { category?: string } | null)?.category, order.status, order.invoiced)) {
+    return { error: "This description cannot change: only labor lines, and not once the order is invoiced or cancelled." };
+  }
+  const { error } = await supabase
+    .from("work_order_lines")
+    .update({ description: input.description })
+    .eq("id", lineId)
+    .eq("work_order_id", woId);
+  if (error) return { error: error.message };
+  return done(woId, input.description ? "Description saved." : "Description cleared.");
 }
 
 export async function removePassThroughLine(woId: string, lineId: string): Promise<ActionState> {

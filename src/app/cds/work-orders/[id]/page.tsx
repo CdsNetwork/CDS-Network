@@ -21,6 +21,7 @@ import { loadPickerLocations } from "@/app/cds/work-orders/new/locations";
 import styles from "@/components/cds-wo/cds-wo.module.css";
 import type { SearchOption } from "@/components/SearchSelect";
 import {
+  canEditLineDescription,
   canEditPoOnly,
   canEditRequestTypeOnly,
   canEditFulfillmentOnly,
@@ -102,6 +103,7 @@ import {
   deleteWorkOrder,
   deleteInternalNote,
   setQuestionPending,
+  setLineDescription,
   setLinePrice,
   setLineShopRate,
   deleteNote,
@@ -218,7 +220,7 @@ type Line = {
   shop_unit_rate: number | null;
   origin: string;
   description: string | null;
-  catalog_items: MaybeOne<{ sku: string; name: string; price_per_line: boolean; pass_through: boolean }>;
+  catalog_items: MaybeOne<{ sku: string; name: string; category: string; price_per_line: boolean; pass_through: boolean }>;
   work_order_line_pricing: MaybeOne<{ customer_unit_price: number; price_source: string; tax_class: string }>;
 };
 
@@ -650,7 +652,7 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
       supabase
         .from("work_order_lines")
         .select(
-          "id, qty, shop_unit_rate, origin, description, catalog_items(sku, name, price_per_line, pass_through), work_order_line_pricing(customer_unit_price, price_source, tax_class)",
+          "id, qty, shop_unit_rate, origin, description, catalog_items(sku, name, category, price_per_line, pass_through), work_order_line_pricing(customer_unit_price, price_source, tax_class)",
         )
         .eq("work_order_id", id)
         .order("created_at"),
@@ -1703,7 +1705,27 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
                         <td>
                           <b>{item?.sku}</b>
                           <div className="small">{item?.name}</div>
-                          {l.description && <div className="small">{l.description}</div>}
+                          {canEditLineDescription(item?.category, wo.status, invoiceLockedNow) ? (
+                            <ActionForm
+                              action={setLineDescription.bind(null, wo.id, l.id)}
+                              submitLabel="Save"
+                              pendingLabel="..."
+                              inline
+                              buttonClass="btn btn-secondary btn-small"
+                            >
+                              <input
+                                key={l.description ?? ""}
+                                name="description"
+                                className="input"
+                                maxLength={500}
+                                defaultValue={l.description ?? ""}
+                                placeholder="Description (prints on the invoice)"
+                                aria-label={`Description for ${item?.sku ?? "this line"} (prints on the invoice)`}
+                              />
+                            </ActionForm>
+                          ) : (
+                            l.description && <div className="small">{l.description}</div>
+                          )}
                           {isPassThrough(l) && <span className="tag">Shop invoice amount, no upcharge</span>}
                           {isPerLine(l) && !isPassThrough(l) && <span className="tag">Price set on this order</span>}
                           {negative && (

@@ -24,6 +24,15 @@ export function passThroughInput(description: string, amount: string): PassThrou
   return { ok: true, description: text, amount: value };
 }
 
+/** The description CDS types on a labor line: trimmed, empty clears it. Checked again by the database length limit. */
+export function lineDescriptionInput(description: string): { ok: true; description: string | null } | { ok: false; error: string } {
+  const text = description.trim();
+  if (text.length > PASS_THROUGH_DESCRIPTION_MAX) {
+    return { ok: false, error: `Description is too long (max ${PASS_THROUGH_DESCRIPTION_MAX} characters).` };
+  }
+  return { ok: true, description: text || null };
+}
+
 type Amount = { ok: true; amount: number } | { ok: false; error: string };
 
 /** Dollars and cents typed by CDS ("$1,250.5" is 1250.5). Null when it is not a number. */
