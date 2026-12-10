@@ -1705,7 +1705,7 @@ export default async function WorkOrderPage({ params }: PageProps<"/cds/work-ord
                         <td>
                           <b>{item?.sku}</b>
                           <div className="small">{item?.name}</div>
-                          {canEditLineDescription(item?.category, wo.status, invoiceLockedNow) ? (
+                          {canEditLineDescription(item?.sku, wo.status, invoiceLockedNow) ? (
                             <ActionForm
                               action={setLineDescription.bind(null, wo.id, l.id)}
                               submitLabel="Save"

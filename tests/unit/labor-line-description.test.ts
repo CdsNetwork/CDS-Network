@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canEditLineDescription } from "@/components/cds-wo/util";
+import { canEditLineDescription, LABOR_SKU } from "@/components/cds-wo/util";
 import { lineDescriptionInput, PASS_THROUGH_DESCRIPTION_MAX } from "@/lib/pass-through";
 import { lineDescription } from "@/lib/qbo/invoice";
 
@@ -17,23 +17,27 @@ describe("description on a labor line", () => {
     expect(lineDescriptionInput("a".repeat(501)).ok).toBe(false);
   });
 
-  it("is editable on service lines until the order is invoiced", () => {
-    expect(canEditLineDescription("service", "in_process", false)).toBe(true);
-    expect(canEditLineDescription("service", "completed", false)).toBe(true);
-    expect(canEditLineDescription("service", "ready_to_invoice", false)).toBe(true);
-    expect(canEditLineDescription("service", "pending_review", false)).toBe(true);
+  it("is editable on labor lines until the order is invoiced", () => {
+    expect(canEditLineDescription("SVC-LABOR", "in_process", false)).toBe(true);
+    expect(canEditLineDescription("SVC-LABOR", "completed", false)).toBe(true);
+    expect(canEditLineDescription("SVC-LABOR", "ready_to_invoice", false)).toBe(true);
+    expect(canEditLineDescription("SVC-LABOR", "pending_review", false)).toBe(true);
   });
 
   it("is not editable once invoiced (or with a QuickBooks invoice) or cancelled", () => {
-    expect(canEditLineDescription("service", "invoiced", false)).toBe(false);
-    expect(canEditLineDescription("service", "invoiced", true)).toBe(false);
-    expect(canEditLineDescription("service", "completed", true)).toBe(false);
-    expect(canEditLineDescription("service", "cancelled", false)).toBe(false);
+    expect(canEditLineDescription("SVC-LABOR", "invoiced", false)).toBe(false);
+    expect(canEditLineDescription("SVC-LABOR", "invoiced", true)).toBe(false);
+    expect(canEditLineDescription("SVC-LABOR", "completed", true)).toBe(false);
+    expect(canEditLineDescription("SVC-LABOR", "cancelled", false)).toBe(false);
   });
 
-  it("is only on service lines", () => {
-    for (const category of ["part", "kit", "filter", "shipping", "", undefined, null]) {
-      expect(canEditLineDescription(category, "in_process", false), String(category)).toBe(false);
+  // Sarah, CDS, 2026-12-10: only the lines titled labor (catalog SVC-LABOR), not other service lines.
+  it("is only on the labor line (SVC-LABOR), not on other service lines or parts", () => {
+    expect(LABOR_SKU).toBe("SVC-LABOR");
+    expect(canEditLineDescription("SVC-LABOR", "in_process", false)).toBe(true);
+    expect(canEditLineDescription(" svc-labor ", "in_process", false)).toBe(true);
+    for (const sku of ["SVC-DPF", "SVC-DOC", "service", "P-1234", "", undefined, null]) {
+      expect(canEditLineDescription(sku, "in_process", false), String(sku)).toBe(false);
     }
   });
 

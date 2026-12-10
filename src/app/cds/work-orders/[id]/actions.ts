@@ -1183,13 +1183,13 @@ export async function setLineDescription(woId: string, lineId: string, _prev: Ac
   if (!order) return { error: "Work order not found." };
   const { data: line } = await supabase
     .from("work_order_lines")
-    .select("id, catalog_items(category)")
+    .select("id, catalog_items(sku)")
     .eq("id", lineId)
     .eq("work_order_id", woId)
     .maybeSingle();
   if (!line) return { error: "Line not found." };
   const item = Array.isArray(line.catalog_items) ? line.catalog_items[0] : line.catalog_items;
-  if (!canEditLineDescription((item as { category?: string } | null)?.category, order.status, order.invoiced)) {
+  if (!canEditLineDescription((item as { sku?: string } | null)?.sku, order.status, order.invoiced)) {
     return { error: "This description cannot change: only labor lines, and not once the order is invoiced or cancelled." };
   }
   const { error } = await supabase

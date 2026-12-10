@@ -60,13 +60,17 @@ export function linesLocked(status: string, invoiceLocked: boolean, shopBilled: 
   return LINES_LOCKED_STATUSES.includes(status) && shopBilled;
 }
 
+/** The catalog sku of the labor line ("Labor Charge"; QuickBooks CDS-LABOR (First Student), LABOR (RYDER)). */
+export const LABOR_SKU = "SVC-LABOR";
+
 /**
  * Whether CDS may edit the description of a line (Sarah, CDS, 2026-12-10: a labor description
- * per line of labor, printed on the invoice line): service lines, until the order is invoiced
- * (or has a QuickBooks invoice) or cancelled.
+ * per line of labor, printed on the invoice line, only on the lines titled labor): lines whose
+ * catalog sku is SVC-LABOR (not other service lines such as DPF cleaning), until the order is
+ * invoiced (or has a QuickBooks invoice) or cancelled.
  */
-export function canEditLineDescription(category: string | null | undefined, status: string, invoiceLocked: boolean): boolean {
-  return category === "service" && !invoiceLocked && status !== "invoiced" && status !== "cancelled";
+export function canEditLineDescription(sku: string | null | undefined, status: string, invoiceLocked: boolean): boolean {
+  return (sku ?? "").trim().toUpperCase() === LABOR_SKU && !invoiceLocked && status !== "invoiced" && status !== "cancelled";
 }
 
 /** The completed orders whose shop bill waits for CDS (dashboard tag and filter, CSV column, work order page). */
