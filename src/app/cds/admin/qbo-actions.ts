@@ -255,6 +255,8 @@ export async function saveBillSetting(_prev: ActionState, formData: FormData): P
     termsId: terms?.id ?? null,
     termsName: terms?.name ?? null,
     since: before?.since ?? new Date().toISOString(),
+    // Not on the form: set once in the database, kept on every save.
+    shippingItem: before?.shippingItem ?? null,
   });
   const { error } = await supabase.from("app_settings").upsert({ key: BILL_SETTING_KEY, value, updated_by: me.id }, { onConflict: "key" });
   if (error) return { error: dbMessage(error) };

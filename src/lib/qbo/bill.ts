@@ -22,6 +22,10 @@ import { cents, linkedItem, unlinkedItemMessage, type ItemMappings } from "./inv
  *     negative lines. The bill total is exactly what the shop sees in the portal
  *     (shopPayable). Lines of $0 are left off. Every line carries the shop's Class
  *     (qbo_affiliate_class).
+ *     Shipping lines (SVC-SHIP) are the exception once the setting names a vendor shipping item
+ *     (shipping_item): they go on that item for every customer (CDS, 2026-12-10: the invoice's
+ *     "Shipping & Handling Fee (G)" tracks shipping income and has no expense account; vendor
+ *     shipping goes to "Shipping & Handling"). Without it, the invoice's item, as before.
  *   * DepartmentRef: the customer's COGS division (qbo_customer_cogs_division, ./cogs-division),
  *     found in QuickBooks on the customer's first bill (./bill-run); without one, none.
  *   * CustomField: "Fleet Number" (the work order's unit number) and "P.O. Number" (its PO),
@@ -63,7 +67,12 @@ export type BillLineSetting = {
    * "AFF Bill Pnd Approval" flag leaves them out (public.work_order_list).
    */
   since?: string | null;
+  /** The QuickBooks item for the shop's shipping lines (SVC-SHIP). Absent: the invoice's item. */
+  shippingItem?: { id: string; name: string } | null;
 };
+
+/** The catalog item whose bill lines go on the vendor shipping item (BillLineSetting.shippingItem). */
+export const VENDOR_SHIPPING_SKU = "SVC-SHIP";
 
 const QBO_ID = /^\d{1,50}$/;
 
@@ -80,7 +89,8 @@ function parseTarget(v: unknown): BillTarget | null {
 
 /**
  * The stored setting, or null when bills are not turned on (no row, or nothing valid in it).
- * Stored: { mode: "item", since, deduction?: { kind, id, name }, terms_id?, terms_name? }.
+ * Stored: { mode: "item", since, deduction?: { kind, id, name }, terms_id?, terms_name?,
+ * shipping_item?: { id, name } }.
  * The earlier shape { kind, id, name, since?, terms_id? } (one account or item for every line)
  * is read as the deduction account.
  */
@@ -92,11 +102,13 @@ export function parseBillSetting(value: unknown): BillLineSetting | null {
   const deduction = parseTarget(value.deduction) ?? legacy;
   if (!since && !legacy && value.mode !== "item") return null;
   const termsId = str(value.terms_id);
+  const ship = isObject(value.shipping_item) ? { id: str(value.shipping_item.id), name: str(value.shipping_item.name) } : null;
   return {
     deduction,
     termsId: QBO_ID.test(termsId) ? termsId : null,
     termsName: QBO_ID.test(termsId) ? str(value.terms_name) || null : null,
     since,
+    ...(ship && QBO_ID.test(ship.id) && ship.name ? { shippingItem: ship } : {}),
   };
 }
 
@@ -107,6 +119,7 @@ export function billSettingValue(s: BillLineSetting): Record<string, unknown> {
     ...(s.deduction ? { deduction: { kind: s.deduction.kind, id: s.deduction.id, name: s.deduction.name } } : {}),
     ...(s.termsId ? { terms_id: s.termsId, terms_name: s.termsName ?? "" } : {}),
     ...(s.since ? { since: s.since } : {}),
+    ...(s.shippingItem ? { shipping_item: { id: s.shippingItem.id, name: s.shippingItem.name } } : {}),
   };
 }
 
@@ -281,6 +294,13 @@ export function withBillCustomFields(
   return { payload: { ...payload, CustomField: fields, PrivateNote: billMemo(wo, { po, unit }) }, notes };
 }
 
+/** The QuickBooks item of a bill line: the vendor shipping item for shipping lines when set, else the invoice's item. */
+function billLineItem(i: BillInputs, l: BillLine): { qboItemId: string; qboItemName: string } | null {
+  const ship = i.setting?.shippingItem;
+  if (ship && l.sku.trim().toUpperCase() === VENDOR_SHIPPING_SKU) return { qboItemId: ship.id, qboItemName: ship.name };
+  return linkedItem(i.itemMap, l.catalogItemId);
+}
+
 export function buildBillPayload(i: BillInputs): BillBuild {
   const { workOrder: wo, setting } = i;
   const problems: string[] = [];
@@ -292,7 +312,7 @@ export function buildBillPayload(i: BillInputs): BillBuild {
   for (const l of i.lines) {
     if (l.shopUnitRate === null || !Number.isFinite(Number(l.shopUnitRate))) {
       problems.push(`The shop rate for ${l.sku} ${l.name} is not set yet (TBD). Enter it on the line.`);
-    } else if (cents(l.qty * Number(l.shopUnitRate)) !== 0 && !linkedItem(i.itemMap, l.catalogItemId) && !unlinked.has(l.catalogItemId)) {
+    } else if (cents(l.qty * Number(l.shopUnitRate)) !== 0 && !billLineItem(i, l) && !unlinked.has(l.catalogItemId)) {
       // Never guessed: the line goes on the item the customer's invoice uses, or the bill waits.
       unlinked.add(l.catalogItemId);
       problems.push(unlinkedItemMessage(i.itemMap, l, wo.customerName));
@@ -320,7 +340,7 @@ export function buildBillPayload(i: BillInputs): BillBuild {
     const rate = Number(l.shopUnitRate);
     const amount = cents(l.qty * rate);
     if (amount === 0) continue;
-    const item = linkedItem(i.itemMap, l.catalogItemId)!;
+    const item = billLineItem(i, l)!;
     const text = [`${l.sku} ${l.name}`.trim(), l.description?.trim()].filter(Boolean).join(" - ");
     lines.push(itemLine({ value: item.qboItemId.trim(), name: item.qboItemName }, amount, `${text} (${l.qty} x ${money(rate)})`, l.qty, rate));
   }
