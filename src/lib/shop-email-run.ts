@@ -99,7 +99,9 @@ const WAITING: Record<ShopEmailKind, string[]> = {
   lines: ["awaiting_acceptance", "accepted", "picked_up", "in_process"],
   no_update: ["accepted", "picked_up", "in_process"],
   not_completed: ["accepted", "picked_up", "in_process"],
-  note: ["awaiting_acceptance", "accepted", "picked_up", "in_process", "completed"],
+  // A CDS note reaches the shop also after the job is completed (Sarah 2026-12-14). Same list as
+  // private.shop_email_note() (migration 20261214000000).
+  note: ["awaiting_acceptance", "accepted", "picked_up", "in_process", "completed", "delivered", "ready_to_invoice", "invoiced"],
   extra_work_approved: ["awaiting_acceptance", "accepted", "picked_up", "in_process", "completed"],
   extra_work_declined: ["awaiting_acceptance", "accepted", "picked_up", "in_process", "completed"],
 };

@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PORTAL_FROM } from "@/lib/portal-email";
 import { buildShopEmail, shopJobUrl, shopRecipients, type ShopEmailDetails, type ShopEmailKind } from "@/lib/shop-email";
-import { runShopEmails, type ShopEmailContext, type ShopEmailRow, type ShopEmailStore } from "@/lib/shop-email-run";
+import { runShopEmails, skipReason, type ShopEmailContext, type ShopEmailRow, type ShopEmailStore } from "@/lib/shop-email-run";
 import type { ReminderCandidate } from "@/lib/shop-email-reminders";
 
 const WO = "11111111-1111-4111-8111-111111111111";
@@ -277,6 +277,18 @@ describe("runShopEmails", () => {
     await runShopEmails(store, { env: ENV, fetchImpl });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(store.rows[0].note).toMatch(/note was deleted/);
+  });
+
+  // Sarah 2026-12-14: a note CDS leaves after the shop completed the job reaches the shop too.
+  const noteRow: ShopEmailRow = {
+    id: 1, workOrderId: WO, affiliateId: SHOP, kind: "note", refId: "44444444-4444-4444-8444-444444444444", since: null, createdAt: new Date().toISOString(),
+  };
+  const withNote = (status: string) => context({ order: { ...context().order, status }, note: { author: "Pat CDS", body: "Tracking please." } });
+  it.each(["completed", "delivered", "ready_to_invoice", "invoiced"])("sends a CDS note when the order is %s", (status) => {
+    expect(skipReason(noteRow, withNote(status))).toBeNull();
+  });
+  it.each(["cancelled", "rejected_by_affiliate", "pending_review"])("does not send a CDS note when the order is %s", (status) => {
+    expect(skipReason(noteRow, withNote(status))).toMatch(/no longer at that step/);
   });
 
   it("records an error when Resend fails, so the next run retries it", async () => {
