@@ -522,5 +522,12 @@
   "function public.cds_set_fulfillment(uuid,public.fulfillment_method)": {
     "authenticated": "EXECUTE",
     "service_role": "EXECUTE"
+  },
+  "table public.qbo_item_income_accounts": {
+    "service_role": "DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
+  },
+  "function public.filter_count_lines(date,date)": {
+    "authenticated": "EXECUTE",
+    "service_role": "EXECUTE"
   }
 }

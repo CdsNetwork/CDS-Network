@@ -122,6 +122,12 @@ export function catalogSyncDeps(db: SupabaseClient): CatalogSyncDeps {
       const { error } = await db.rpc("qbo_catalog_sync_rename", { p_qbo_item_id: r.qboItemId, p_qbo_item_name: r.to });
       if (error) throw new Error(error.message);
     },
+    saveIncomeAccounts: async (rows) => {
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await db.from("qbo_item_income_accounts").upsert(rows.slice(i, i + 500), { onConflict: "qbo_item_id" });
+        if (error) throw new Error(error.message);
+      }
+    },
     recordRun: async (run) => {
       const { error } = await db.from("qbo_catalog_sync_runs").insert(run);
       if (error) throw new Error(`could not record the catalog sync run: ${error.message}`);

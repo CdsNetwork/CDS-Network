@@ -48,6 +48,10 @@
  *     CDS said where the price file and QuickBooks differ, QuickBooks wins; this applies to
  *     new items only, existing prices are reported, not changed.
  *
+ * Income accounts (monthly counts, CDS 2026-12-16): every run also stores the income account
+ * name of every active QuickBooks item (qbo_item_income_accounts), so filter sales are the
+ * items CDS keeps on "Filter Sales" (src/lib/monthly-counts.ts) without a list in the portal.
+ *
  * The planning here is pure (no QuickBooks, no database); ./catalog-sync-server does the IO.
  */
 import { dateTime } from "@/lib/format";
@@ -66,7 +70,16 @@ export type QboCatalogItem = {
   Taxable?: boolean;
   UnitPrice?: number;
   PurchaseCost?: number;
+  IncomeAccountRef?: { value?: string; name?: string };
 };
+
+/** A qbo_item_income_accounts row. */
+export type IncomeAccountRow = { qbo_item_id: string; income_account: string | null };
+
+/** The income account name of each QuickBooks item (null when it has none). */
+export function incomeAccountRows(items: QboCatalogItem[]): IncomeAccountRow[] {
+  return items.map((q) => ({ qbo_item_id: q.Id, income_account: q.IncomeAccountRef?.name?.trim() || null }));
+}
 
 export type Category = "service" | "part" | "clamp" | "bung" | "gasket";
 export type TaxClass = "parts" | "labor" | "shipping" | "exempt";
@@ -352,6 +365,8 @@ export type CatalogSyncDeps = {
   /** Creates the default link; false when the item has one already. */
   link(link: PlannedLink): Promise<boolean>;
   rename(rename: PlannedRename): Promise<void>;
+  /** Stores the income account of every QuickBooks item read (insert or update). */
+  saveIncomeAccounts(rows: IncomeAccountRow[]): Promise<void>;
   recordRun(run: CatalogSyncRunRecord): Promise<void>;
   now(): Date;
 };
@@ -449,6 +464,11 @@ export async function runCatalogSync(
     }
   } catch (e) {
     errors.push(message(e));
+  }
+  try {
+    await deps.saveIncomeAccounts(incomeAccountRows(qboItems));
+  } catch (e) {
+    errors.push(`income accounts: ${message(e)}`);
   }
 
   const status = errors.length ? "failed" : "ok";

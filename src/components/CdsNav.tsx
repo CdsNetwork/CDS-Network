@@ -8,6 +8,7 @@ const NAV = [
   { href: "/cds/work-orders/new", icon: "＋", label: "Create Work Order" },
   { href: "/cds/intake", icon: "✉", label: "Email Intake" },
   { href: "/cds/affiliate-view", icon: "⇄", label: "Affiliate View" },
+  { href: "/cds/monthly-counts", icon: "#", label: "Monthly Counts" },
   { href: "/cds/pickup", icon: "🚚", label: "Pickup / Delivery" },
   { href: "/cds/shipping", icon: "📦", label: "Shipping" },
   { href: "/cds/catalog", icon: "▤", label: "Parts & Services" },

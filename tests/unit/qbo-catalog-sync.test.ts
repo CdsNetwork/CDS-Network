@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   catalogSyncStatus,
+  incomeAccountRows,
   inferCategory,
   looksLikePartNumber,
   newItemName,
@@ -348,6 +349,7 @@ describe("runCatalogSync", () => {
       links: [...base.links],
       runs: [] as CatalogSyncRunRecord[],
       created: [] as string[],
+      incomeAccounts: [] as { qbo_item_id: string; income_account: string | null }[][],
     };
     const deps: CatalogSyncDeps = {
       listQboItems: typeof qboItems === "function" ? qboItems : async () => qboItems,
@@ -367,6 +369,9 @@ describe("runCatalogSync", () => {
       },
       rename: async (r) => {
         for (const x of state.links) if (x.qboItemId === r.qboItemId) x.qboItemName = r.to;
+      },
+      saveIncomeAccounts: async (rows) => {
+        state.incomeAccounts.push(rows);
       },
       recordRun: async (run) => {
         state.runs.push(run);
@@ -393,6 +398,32 @@ describe("runCatalogSync", () => {
     expect(state.runs).toHaveLength(2);
   });
 
+  it("stores the income account of every QuickBooks item (monthly counts: Filter Sales)", async () => {
+    const items = [
+      qbo({ Id: "501", Name: "CDS-DPF-GESi0118", UnitPrice: 900, IncomeAccountRef: { value: "88", name: "Filter Sales" } }),
+      qbo({ Id: "502", Name: "CDS-G-1051", UnitPrice: 20, IncomeAccountRef: { value: "12", name: "Sales of Product Income" } }),
+      qbo({ Id: "503", Name: "Shipping Credit", Type: "Service" }),
+    ];
+    expect(incomeAccountRows(items)).toEqual([
+      { qbo_item_id: "501", income_account: "Filter Sales" },
+      { qbo_item_id: "502", income_account: "Sales of Product Income" },
+      { qbo_item_id: "503", income_account: null },
+    ]);
+    const { state, deps } = memoryDeps(items);
+    await runCatalogSync(deps, "cron");
+    expect(state.incomeAccounts).toEqual([incomeAccountRows(items)]);
+  });
+
+  it("records a failed run when the income accounts cannot be saved", async () => {
+    const { state, deps } = memoryDeps(qboNow);
+    deps.saveIncomeAccounts = async () => {
+      throw new Error("db down");
+    };
+    const r = await runCatalogSync(deps, "cron");
+    expect(r).toMatchObject({ status: "failed", created: 1 });
+    expect(state.runs[0].error).toBe("income accounts: db down");
+  });
+
   it("a dry run returns the plan and writes nothing", async () => {
     const { state, deps } = memoryDeps(qboNow);
     const r = await runCatalogSync(deps, "cron", { dryRun: true });
@@ -400,6 +431,7 @@ describe("runCatalogSync", () => {
     expect(r.status === "dry_run" && r.plan.creates.map((c) => c.sku)).toEqual(["ENV-NOX-1632"]);
     expect(state.created).toEqual([]);
     expect(state.runs).toEqual([]);
+    expect(state.incomeAccounts).toEqual([]);
   });
 
   it("skips cleanly (nothing recorded) when QuickBooks is not connected", async () => {

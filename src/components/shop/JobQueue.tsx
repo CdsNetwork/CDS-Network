@@ -37,9 +37,14 @@ export function JobQueue({
     <section className="section" style={{ marginTop: 0 }}>
       <div className={styles.viewHead}>
         <h3>Assigned work</h3>
-        <Link className="link" href="/shop/calendar">
-          Calendar
-        </Link>
+        <span style={{ display: "flex", gap: 16 }}>
+          <Link className="link" href="/shop/calendar">
+            Calendar
+          </Link>
+          <Link className="link" href="/shop/monthly-counts">
+            Monthly counts
+          </Link>
+        </span>
       </div>
       <form action="/shop" method="get" role="search" className={styles.queueSearch}>
         <input type="hidden" name="tab" value={tab} />
